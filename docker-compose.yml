@@ -1,0 +1,17 @@
+services:
+  viceonline:
+    build: .
+    container_name: viceonline-server
+    restart: unless-stopped
+    ports:
+      - "30227:30227/udp"
+    volumes:
+      - vice-data:/data
+    environment:
+      - VICE_DATA_DIR=/data
+      - VICE_BIND=0.0.0.0
+      - VICE_PORT=30227
+      - VICE_MAX_CLIENTS=128
+
+volumes:
+  vice-data:
