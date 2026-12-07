@@ -216,7 +216,7 @@ MIT License - See LICENSE file
 
 For issues and discussions:
 - GitHub Issues: [github.com/InterestingMods/viceonline-server](https://github.com/InterestingMods/viceonline-server)
-- Discord: Join the LeonidaLoader community
+- Discord: [https://discord.gg/CgPrUcWCz](https://discord.gg/CgPrUcWCz)
 
 ---
 
