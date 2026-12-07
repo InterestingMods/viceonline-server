@@ -11,7 +11,7 @@ Experimental self-hosted server for LeonidaLoader v0.6 PS5 multiplayer.
 - ✅ Session-based multiplayer (create/join)
 - ✅ Peer relay for game data
 - ✅ Docker deployment
-- ✅ PS5 tested (session creation verified)
+- ✅ PS5 tested (2-player sessions verified)
 
 ## Quick Start
 
@@ -192,7 +192,7 @@ sudo lsof -i :30227
 - ⚠️ Not officially supported by RS G or LeonidaLoader
 - ⚠️ Single session per room (max 2 players)
 - ⚠️ No public session browser
-- ⚠️ PS5 multiplayer requires hardware testing
+- ✅ PS5 multiplayer tested (2 players connected and played)
 - ⚠️ Experimental protocol reconstruction
 
 ## Contributing
