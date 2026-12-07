@@ -56,7 +56,7 @@ ufw allow 30227/udp
    ```
 
 3. **Configure the ELF:**
-   - Visit the [ELF Configurator](https://github.com/InterestingMods/viceonline-elf-configurator) (or run locally)
+   - Visit the [ELF Configurator](https://github.com/InterestingMods/viceonline-elf-configurator) or run it locally
    - Copy the SSH command from the configurator
    - Run it on your VPS and copy the output
    - Paste the 64-character hex key into the configurator
