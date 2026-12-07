@@ -56,7 +56,7 @@ ufw allow 30227/udp
    ```
 
 3. **Configure the ELF:**
-   - Visit the [ELF Configurator](https://github.com/InterestingMods/viceonline-elf-configurator) or run it locally
+   - Visit the [ELF Configurator](https://github.com/InterestingMods/viceonline-elf-configurator) (or run locally)
    - Copy the SSH command from the configurator
    - Run it on your VPS and copy the output
    - Paste the 64-character hex key into the configurator
@@ -215,8 +215,8 @@ MIT License - See LICENSE file
 ## Support
 
 For issues and discussions:
-- **Discord:** [Join our Discord](https://discord.gg/XuccbF8nE)
 - GitHub Issues: [github.com/InterestingMods/viceonline-server](https://github.com/InterestingMods/viceonline-server)
+- Discord: Join the LeonidaLoader community
 
 ---
 
