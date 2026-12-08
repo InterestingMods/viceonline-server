@@ -5,6 +5,7 @@ services:
     restart: unless-stopped
     ports:
       - "30227:30227/udp"
+      - "30228:30228/tcp"
     volumes:
       - vice-data:/data
     environment:
@@ -12,6 +13,9 @@ services:
       - VICE_BIND=0.0.0.0
       - VICE_PORT=30227
       - VICE_MAX_CLIENTS=128
+      - VICE_MAX_SESSIONS=0
+      - VICE_ADMIN_PORT=30228
+      - VICE_ADMIN_PASSWORD=${VICE_ADMIN_PASSWORD:-changeme}
 
 volumes:
   vice-data:
