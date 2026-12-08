@@ -144,6 +144,7 @@ function createOrJoin(client, type, body) {
   const expected = type === 0x14 ? 88 : 92;
   if (body.length < expected) return;
   log(`createOrJoin: type=0x${type.toString(16)} bodyLen=${body.length} clientVer=${client.version}`);
+  if (type === 0x14 || type === 0x15) log(`createOrJoin raw hex: ${body.toString('hex')}`);
   const req = body.readUInt16LE(0), retry = client.requests.get(`${type}:${req}`);
   if (retry !== undefined && client.room?.id === retry) { sendSuccess(client, req, client.room); broadcastRoster(client.room); return; }
   if (client.room) { replyError(client, req, 8); return; }
