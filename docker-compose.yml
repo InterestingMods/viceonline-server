@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     ports:
       - "30227:30227/udp"
-      - "30228:30228/tcp"
+      - "127.0.0.1:30228:30228/tcp"
     volumes:
       - vice-data:/data
     environment:
