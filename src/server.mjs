@@ -144,7 +144,7 @@ function createOrJoin(client, type, body) {
   const expected = type === 0x14 ? 88 : 92;
   if (body.length < expected) return;
   log(`createOrJoin: type=0x${type.toString(16)} bodyLen=${body.length} clientVer=${client.version}`);
-  if (type === 0x14 || type === 0x15) log(`createOrJoin raw hex: ${body.toString('hex')}`);
+  log(`createOrJoin raw hex: ${body.toString('hex')}`);
   const req = body.readUInt16LE(0), retry = client.requests.get(`${type}:${req}`);
   if (retry !== undefined && client.room?.id === retry) { sendSuccess(client, req, client.room); broadcastRoster(client.room); return; }
   if (client.room) { replyError(client, req, 8); return; }
@@ -207,6 +207,7 @@ function message(packet, info) {
   try { body = open(client.keys.clientToServer, packet); } catch { return; }
   if (!client.replay.mark(counter)) return;
   client.lastSeen = Date.now();
+  log(`msg: type=0x${packet[0].toString(16)} ver=${packet[1]} bodyLen=${body.length} clientId=${client.id}`);
   switch (packet[0]) {
     case 0x10: heartbeat(client, body); break;
     case 0x12: { // Deliberately no public session listing.
