@@ -143,27 +143,23 @@ function remember(client, type, req, room) {
 function createOrJoin(client, type, body) {
   const expected = type === 0x14 ? 88 : 92;
   if (body.length < expected) return;
-  log(`createOrJoin: type=0x${type.toString(16)} bodyLen=${body.length} clientVer=${client.version}`);
-  log(`createOrJoin raw hex: ${body.toString('hex')}`);
   const req = body.readUInt16LE(0), retry = client.requests.get(`${type}:${req}`);
   if (retry !== undefined && client.room?.id === retry) { sendSuccess(client, req, client.room); broadcastRoster(client.room); return; }
   if (client.room) { replyError(client, req, 8); return; }
   const join = type === 0x15, layout = body.readUInt32LE(join ? 8 : 4), start = join ? 12 : 8;
   const password = body.subarray(start + 32, start + 48);
   const m = member(client, body, start);
-  log(`createOrJoin: join=${join} layout=${layout} start=${start} pwEmpty=${!password.some(Boolean)} peerKeyEmpty=${!m.peerKey.some(Boolean)}`);
   if (!password.some(Boolean) || !m.peerKey.some(Boolean)) { replyError(client, req, 13); return; }
   let room;
   if (join) {
     const sid = body.readUInt32LE(4);
     room = rooms.get(sid);
-    log(`createOrJoin: join sessionId=${sid} roomFound=${!!room} roomsActive=${rooms.size}`);
     if (!room || !sameSecret(passwordDigest(password), room.password)) { replyError(client, req, 4); return; }
     if (room.layout !== layout || room.protocolVersion !== client.version) { replyError(client, req, 6); return; }
     if (room.members.size >= room.maxPlayers) { replyError(client, req, 3); return; }
     bumpVersion(room);
   } else {
-    room = { id: roomId(), host: client.id, epoch: 1, version: 1, protocolVersion: client.version, maxPlayers: 2, layout, password: passwordDigest(password), members: new Map() };
+    room = { id: roomId(), host: client.id, epoch: 1, version: 1, protocolVersion: client.version, maxPlayers: client.version === 2 ? 8 : 2, layout, password: passwordDigest(password), members: new Map() };
     rooms.set(room.id, room);
   }
   room.members.set(client.id, m); client.room = room; remember(client, type, req, room);
@@ -207,7 +203,6 @@ function message(packet, info) {
   try { body = open(client.keys.clientToServer, packet); } catch { return; }
   if (!client.replay.mark(counter)) return;
   client.lastSeen = Date.now();
-  log(`msg: type=0x${packet[0].toString(16)} ver=${packet[1]} bodyLen=${body.length} clientId=${client.id}`);
   switch (packet[0]) {
     case 0x10: heartbeat(client, body); break;
     case 0x12: { // Deliberately no public session listing.
