@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expandSharedSecret, header, open, rawPublicKey, ReplayWindow, seal } from './protocol.mjs';
+import { startAdmin } from './admin.mjs';
 
 const port = Number(process.env.VICE_PORT || 30227);
 const bind = process.env.VICE_BIND || '0.0.0.0';
@@ -30,6 +31,8 @@ const byEndpoint = new Map();
 const rooms = new Map();
 const cookieKey = crypto.randomBytes(32);
 const ipRates = new Map();
+const bannedIPs = new Map();
+let maxSessions = Number(process.env.VICE_MAX_SESSIONS || 0);
 const idleMs = 30_000;
 const log = (...s) => console.log(new Date().toISOString(), ...s);
 
@@ -41,6 +44,11 @@ function ipv4(address) {
 function endpoint(info) { return `${info.address}:${info.port}`; }
 function sameInfo(a, b) { return a.address === b.address && a.port === b.port; }
 function allowed(address) {
+  const ban = bannedIPs.get(address);
+  if (ban) {
+    if (Date.now() < ban.expiresAt) return false;
+    bannedIPs.delete(address);
+  }
   const now = Date.now();
   let rate = ipRates.get(address);
   if (!rate) {
@@ -159,6 +167,7 @@ function createOrJoin(client, type, body) {
     if (room.members.size >= room.maxPlayers) { replyError(client, req, 3); return; }
     bumpVersion(room);
   } else {
+    if (maxSessions > 0 && rooms.size >= maxSessions) { replyError(client, req, 14); return; }
     room = { id: roomId(), host: client.id, epoch: 1, version: 1, protocolVersion: client.version, maxPlayers: client.version === 2 ? 8 : 2, layout, password: passwordDigest(password), members: new Map() };
     rooms.set(room.id, room);
   }
@@ -230,7 +239,15 @@ const cleanup = setInterval(() => {
   const now = Date.now();
   for (const c of clients.values()) if (now - c.lastSeen > idleMs) removeClient(c);
   for (const [ip, rate] of ipRates) if (now - rate.at > 60_000) ipRates.delete(ip);
+  for (const [ip, ban] of bannedIPs) if (now >= ban.expiresAt) bannedIPs.delete(ip);
 }, 5000);
 cleanup.unref();
+
+startAdmin({
+  clients, rooms, bannedIPs, removeClient, leaveRoom,
+  config: { port, publicKey },
+  setMaxSessions(val) { maxSessions = val; },
+});
+
 function stop() { clearInterval(cleanup); socket.close(() => process.exit(0)); }
 process.once('SIGINT', stop); process.once('SIGTERM', stop);
