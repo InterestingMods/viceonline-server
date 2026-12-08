@@ -1,14 +1,24 @@
 import dgram from 'node:dgram';
 import crypto from 'node:crypto';
 import { execSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
 
 const HOST = '127.0.0.1';
-const PORT = 30227;
+const PORT = Number(process.env.TEST_PORT || 30227);
 const SPKI = Buffer.from('302a300506032b656e032100', 'hex');
 const CHAN = Buffer.from('LO1-srv-chan', 'ascii');
 
+const TEST_PORT = Number(process.env.TEST_PORT || 30227);
+const USE_DOCKER = !process.env.TEST_PORT;
+
 function getServerPubRaw() {
-  const json = JSON.parse(execSync('docker exec viceonline-server cat /data/server-public.json', { encoding: 'utf8' }));
+  if (USE_DOCKER) {
+    const json = JSON.parse(execSync('docker exec viceonline-server cat /data/server-public.json', { encoding: 'utf8' }));
+    return Buffer.from(json.publicKey, 'hex');
+  }
+  const dataDir = process.env.TEST_DATA_DIR || './data';
+  const json = JSON.parse(require('node:fs').readFileSync(dataDir + '/server-public.json', 'utf8'));
   return Buffer.from(json.publicKey, 'hex');
 }
 
@@ -29,22 +39,22 @@ function expand(priv, peerRaw) {
   return { c2s: block.subarray(0, 32), s2c: block.subarray(32, 64) };
 }
 
-function hdr(type, id, ctr) {
-  const b = Buffer.alloc(8); b[0] = type; b[1] = 1;
+function hdr(type, id, ctr, ver = 1) {
+  const b = Buffer.alloc(8); b[0] = type; b[1] = ver;
   b.writeUInt16LE(id, 2); b.writeUInt32LE(ctr, 4); return b;
 }
 
 function nce(ctr) { const b = Buffer.alloc(12); b.writeUInt32LE(ctr, 4); return b; }
 
-function seal(key, type, id, ctr, body) {
-  const h = hdr(type, id, ctr);
+function seal(key, type, id, ctr, body, ver = 1) {
+  const h = hdr(type, id, ctr, ver);
   const c = crypto.createCipheriv('chacha20-poly1305', key, nce(ctr), { authTagLength: 16 });
   c.setAAD(h, { plaintextLength: body.length });
   return Buffer.concat([h, c.update(body), c.final(), c.getAuthTag()]);
 }
 
 function open(key, pkt) {
-  if (pkt.length < 24 || pkt[1] !== 1) throw new Error('bad frame');
+  if (pkt.length < 24 || (pkt[1] !== 1 && pkt[1] !== 2)) throw new Error('bad frame');
   const ctr = pkt.readUInt32LE(4);
   const body = pkt.subarray(8, -16);
   const d = crypto.createDecipheriv('chacha20-poly1305', key, nce(ctr), { authTagLength: 16 });
@@ -60,18 +70,19 @@ function padPassword(str) {
 }
 
 class Client {
-  constructor() {
+  constructor(version = 1) {
     this.priv = crypto.generateKeyPairSync('x25519').privateKey;
     this.pubRaw = rawPub(this.priv);
     this.nonce = crypto.randomBytes(4);
     this.id = 0; this.keys = null; this.outCtr = 0;
+    this.version = version;
     this.sock = dgram.createSocket('udp4');
     this.bufs = [];
     this.sock.on('message', (d, r) => this.bufs.push(d));
   }
   bind() { return new Promise(r => this.sock.bind(0, '127.0.0.1', r)); }
   send(type, body, id) {
-    const pkt = seal(this.keys.c2s, type, id || this.id, ++this.outCtr, body);
+    const pkt = seal(this.keys.c2s, type, id || this.id, ++this.outCtr, body, this.version);
     this.sock.send(pkt, PORT, HOST);
   }
   async recv(timeout = 3000) {
@@ -92,18 +103,20 @@ class Client {
   }
   async handshake() {
     const h = Buffer.alloc(96);
-    h[0] = 1; h[1] = 1;
+    h[0] = 1; h[1] = this.version;
     this.nonce.copy(h, 4); this.pubRaw.copy(h, 8);
     this.sock.send(h, PORT, HOST);
     const challenge = await this.recv();
     if (challenge[0] !== 2) throw new Error('expected challenge, got type ' + challenge[0]);
+    if (challenge[1] !== this.version) throw new Error('challenge version mismatch: expected ' + this.version + ', got ' + challenge[1]);
     const cookie = challenge.subarray(8, 24);
     const h2 = Buffer.alloc(96);
-    h2[0] = 1; h2[1] = 1;
+    h2[0] = 1; h2[1] = this.version;
     this.nonce.copy(h2, 4); this.pubRaw.copy(h2, 8); cookie.copy(h2, 40);
     this.sock.send(h2, PORT, HOST);
     const ack = await this.recv();
     if (ack[0] !== 4) throw new Error('expected ACK, got type ' + ack[0]);
+    if (ack[1] !== this.version) throw new Error('ACK version mismatch: expected ' + this.version + ', got ' + ack[1]);
     this.id = ack.readUInt16LE(2);
     this.keys = expand(this.priv, SERVER_PUB_RAW);
     return this.id;
@@ -293,7 +306,7 @@ async function testReplayRejected() {
   await c.recvDecrypted();
   await c.recvDecrypted();
 
-  const replay = seal(c.keys.c2s, 0x14, c.id, c.outCtr, body);
+  const replay = seal(c.keys.c2s, 0x14, c.id, c.outCtr, body, c.version);
   c.sock.send(replay, PORT, HOST);
   const resp = await c.recv(2000).catch(() => null);
   if (resp) {
@@ -383,17 +396,117 @@ async function testCrossSessionRelayBlocked() {
   h1.close(); h2.close(); g1.close();
 }
 
+async function testV2Handshake() {
+  const c = new Client(2);
+  await c.bind();
+  const id = await c.handshake();
+  if (typeof id !== 'number' || id < 1) throw new Error('bad client id');
+  ok('10. V2 handshake: cookie challenge + ACK with version byte 2');
+  c.close();
+}
+
+async function testV2CreateAndJoinSession() {
+  const host = new Client(2);
+  await host.bind(); await host.handshake();
+  const hp = rawPub(crypto.generateKeyPairSync('x25519').publicKey);
+  const hpw = padPassword('v2pass12345678');
+  host.send(0x14, createBody(1, 0, hpw, '10.0.0.1', 5000, 'V2Host', hp));
+  const hs = await host.recvDecrypted();
+  if (hs.type !== 0x16) throw new Error('expected 0x16, got 0x' + hs.type.toString(16));
+  const roomId = hs.body.readUInt32LE(4);
+  const hr = await host.recvDecrypted();
+  if (hr.type !== 0x19 || hr.body[10] !== 1) throw new Error('host roster wrong');
+
+  const guest = new Client(2);
+  await guest.bind(); await guest.handshake();
+  const gp = rawPub(crypto.generateKeyPairSync('x25519').publicKey);
+  const gpw = padPassword('v2pass12345678');
+  guest.send(0x15, joinBody(2, roomId, 0, gpw, '10.0.0.2', 6000, 'V2Guest', gp));
+  const gs = await guest.recvDecrypted();
+  if (gs.type !== 0x16) throw new Error('guest expected 0x16');
+  const hostRoster = await host.recvDecrypted();
+  const guestRoster = await guest.recvDecrypted();
+  if (hostRoster.body[10] !== 2 || guestRoster.body[10] !== 2) throw new Error('member count wrong');
+  ok('11. V2 create + join session: both v2 players in same room');
+  host.close(); guest.close();
+}
+
+async function testMixedVersionJoinRejected() {
+  const host = new Client(1);
+  await host.bind(); await host.handshake();
+  const hp = rawPub(crypto.generateKeyPairSync('x25519').publicKey);
+  const hpw = padPassword('mixed-test-pw123');
+  host.send(0x14, createBody(1, 0, hpw, '10.0.0.1', 5000, 'V1Host', hp));
+  const hs = await host.recvDecrypted();
+  const roomId = hs.body.readUInt32LE(4);
+  await host.recvDecrypted();
+
+  const v2guest = new Client(2);
+  await v2guest.bind(); await v2guest.handshake();
+  const gp = rawPub(crypto.generateKeyPairSync('x25519').publicKey);
+  const gpw = padPassword('mixed-test-pw123');
+  v2guest.send(0x15, joinBody(2, roomId, 0, gpw, '10.0.0.2', 6000, 'V2Guest', gp));
+  const err = await v2guest.recvDecrypted();
+  if (err.type !== 0x1f) throw new Error('expected error 0x1f, got 0x' + err.type.toString(16));
+  if (err.body[2] !== 6) throw new Error('expected error code 6 (layout/version mismatch), got ' + err.body[2]);
+  ok('12. Mixed-version join rejected: v2 client cannot join v1 room');
+  host.close(); v2guest.close();
+}
+
+async function testV2RelayForwarding() {
+  const host = new Client(2);
+  await host.bind(); await host.handshake();
+  const hp = rawPub(crypto.generateKeyPairSync('x25519').publicKey);
+  const hpw = padPassword('v2relay-pw1234');
+  host.send(0x14, createBody(1, 0, hpw, '10.0.0.1', 5000, 'V2Host', hp));
+  const hs = await host.recvDecrypted();
+  const roomId = hs.body.readUInt32LE(4);
+  await host.recvDecrypted();
+
+  const guest = new Client(2);
+  await guest.bind(); await guest.handshake();
+  const gp = rawPub(crypto.generateKeyPairSync('x25519').publicKey);
+  const gpw = padPassword('v2relay-pw1234');
+  guest.send(0x15, joinBody(2, roomId, 0, gpw, '10.0.0.2', 6000, 'V2Guest', gp));
+  await guest.recvDecrypted();
+  const guestRoster = await guest.recvDecrypted();
+  await host.recvDecrypted();
+
+  let targetId = 0;
+  for (let i = 0; i < guestRoster.body[10]; i++) {
+    const off = 16 + i * 76;
+    const mid = guestRoster.body.readUInt16LE(off);
+    if (mid !== host.id) { targetId = mid; break; }
+  }
+  if (!targetId) throw new Error('could not find peer client ID in roster');
+
+  const relayBody = Buffer.alloc(32);
+  relayBody.writeUInt16LE(targetId, 0);
+  relayBody.write('v2 relay test', 2);
+  host.send(0x1a, relayBody);
+
+  const relayed = await guest.recvDecrypted(3000);
+  if (relayed.type !== 0x1b) throw new Error('expected 0x1b, got 0x' + relayed.type.toString(16));
+  if (relayed.body.readUInt16LE(0) !== host.id) throw new Error('sender id mismatch');
+  ok('13. V2 relay forwarding: v2 host -> v2 guest relay delivered');
+  host.close(); guest.close();
+}
+
 async function run() {
   const tests = [
-    ['Handshake', testHandshake],
-    ['Create session', testCreateSession],
-    ['Join session', testJoinSession],
-    ['Both receive roster', testBothReceiveRoster],
-    ['Wrong password', testWrongPassword],
-    ['Full session', testFullSession],
-    ['Replay rejected', testReplayRejected],
-    ['Relay forwarding', testRelayForwarding],
-    ['Cross-session relay', testCrossSessionRelayBlocked],
+    ['V1: Handshake', testHandshake],
+    ['V1: Create session', testCreateSession],
+    ['V1: Join session', testJoinSession],
+    ['V1: Both receive roster', testBothReceiveRoster],
+    ['V1: Wrong password', testWrongPassword],
+    ['V1: Full session', testFullSession],
+    ['V1: Replay rejected', testReplayRejected],
+    ['V1: Relay forwarding', testRelayForwarding],
+    ['V1: Cross-session relay', testCrossSessionRelayBlocked],
+    ['V2: Handshake', testV2Handshake],
+    ['V2: Create + join', testV2CreateAndJoinSession],
+    ['Mixed: version reject', testMixedVersionJoinRejected],
+    ['V2: Relay', testV2RelayForwarding],
   ];
   for (const [name, fn] of tests) {
     try { await fn(); } catch (e) { fail(name, e); }
