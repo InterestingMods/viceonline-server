@@ -214,9 +214,23 @@ function message(packet, info) {
   client.lastSeen = Date.now();
   switch (packet[0]) {
     case 0x10: heartbeat(client, body); break;
-    case 0x12: { // Deliberately no public session listing.
+    case 0x12: {
       if (body.length !== 8) break;
-      const response = Buffer.alloc(8); body.copy(response, 0, 0, 2); send(client, 0x13, response); break;
+      const roomList = [...rooms.values()];
+      const count = roomList.length;
+      const entrySize = 10;
+      const response = Buffer.alloc(8 + count * entrySize);
+      body.copy(response, 0, 0, 2);
+      response.writeUInt16LE(count, 2);
+      for (let i = 0; i < count; i++) {
+        const r = roomList[i], off = 4 + i * entrySize;
+        response.writeUInt32LE(r.id, off);
+        response.writeUInt16LE(r.members.size, off + 4);
+        response.writeUInt16LE(r.maxPlayers, off + 6);
+        response[off + 8] = r.protocolVersion;
+      }
+      send(client, 0x13, response);
+      break;
     }
     case 0x14: case 0x15: createOrJoin(client, packet[0], body); break;
     case 0x17: {
