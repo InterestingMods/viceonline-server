@@ -68,7 +68,7 @@ function roomId() {
 function emit(info, data) { socket.send(data, info.port, info.address, err => { if (err) log('UDP send failed:', err.message); }); }
 function send(client, type, body) {
   if (client.outCounter >= 0xfffffeff || body.length > 1176) return;
-  const packet = seal(client.keys.serverToClient, type, client.id, ++client.outCounter, body);
+  const packet = seal(client.keys.serverToClient, type, client.id, ++client.outCounter, body, client.version);
   emit(client.info, packet);
 }
 function replyError(client, requestId, code) {
@@ -76,23 +76,23 @@ function replyError(client, requestId, code) {
   send(client, 0x1f, out);
 }
 function hello(packet, info) {
-  if (packet.length !== 96 || packet[1] !== 1) return;
+  if (packet.length !== 96 || (packet[1] !== 1 && packet[1] !== 2)) return;
   const nonce = packet.subarray(4, 8), pub = packet.subarray(8, 40), received = packet.subarray(40, 56);
   if (!cookieMatches(info, nonce, pub, received)) {
-    const challenge = Buffer.alloc(24); header(2, 0, packet.readUInt32LE(4)).copy(challenge);
+    const challenge = Buffer.alloc(24); header(2, 0, packet.readUInt32LE(4), packet[1]).copy(challenge);
     cookie(info, nonce, pub, Math.floor(Date.now() / 60_000)).copy(challenge, 8);
     emit(info, challenge); return;
   }
   const endpointKey = endpoint(info);
   let client = byEndpoint.get(endpointKey);
-  if (client && (!client.pub.equals(pub) || !client.helloNonce.equals(nonce))) {
+  if (client && (client.version !== packet[1] || !client.pub.equals(pub) || !client.helloNonce.equals(nonce))) {
     removeClient(client); client = undefined;
   }
   if (!client) {
     if (clients.size >= maxClients) return;
     let keys;
     try { keys = expandSharedSecret(privateKey, pub); } catch { return; }
-    client = { id: randomId16(), info: { ...info }, pub: Buffer.from(pub), helloNonce: Buffer.from(nonce), keys,
+    client = { id: randomId16(), version: packet[1], info: { ...info }, pub: Buffer.from(pub), helloNonce: Buffer.from(nonce), keys,
       outCounter: 0, replay: new ReplayWindow(), lastSeen: Date.now(), room: null, requests: new Map() };
     clients.set(client.id, client); byEndpoint.set(endpointKey, client);
     log('client connected; active clients:', clients.size);
@@ -154,11 +154,11 @@ function createOrJoin(client, type, body) {
   if (join) {
     room = rooms.get(body.readUInt32LE(4));
     if (!room || !sameSecret(passwordDigest(password), room.password)) { replyError(client, req, 4); return; }
-    if (room.layout !== layout) { replyError(client, req, 6); return; }
+    if (room.layout !== layout || room.protocolVersion !== client.version) { replyError(client, req, 6); return; }
     if (room.members.size >= room.maxPlayers) { replyError(client, req, 3); return; }
     bumpVersion(room);
   } else {
-    room = { id: roomId(), host: client.id, epoch: 1, version: 1, maxPlayers: 2, layout, password: passwordDigest(password), members: new Map() };
+    room = { id: roomId(), host: client.id, epoch: 1, version: 1, protocolVersion: client.version, maxPlayers: 2, layout, password: passwordDigest(password), members: new Map() };
     rooms.set(room.id, room);
   }
   room.members.set(client.id, m); client.room = room; remember(client, type, req, room);
@@ -193,9 +193,9 @@ function relay(client, body) {
 function message(packet, info) {
   if (packet.length > 1200 || packet.length < 8 || !allowed(info.address)) return;
   if (packet[0] === 1) { hello(packet, info); return; }
-  if (packet.length < 24 || packet[1] !== 1) return;
+  if (packet.length < 24 || (packet[1] !== 1 && packet[1] !== 2)) return;
   const client = clients.get(packet.readUInt16LE(2));
-  if (!client || !sameInfo(client.info, info)) return;
+  if (!client || packet[1] !== client.version || !sameInfo(client.info, info)) return;
   const counter = packet.readUInt32LE(4);
   if (!client.replay.accepts(counter)) return;
   let body;
