@@ -23,9 +23,9 @@ export function expandSharedSecret(privateKey, peerRaw) {
   return { clientToServer: block.subarray(0, 32), serverToClient: block.subarray(32, 64) };
 }
 
-export function header(type, id, counter) {
+export function header(type, id, counter, version = 1) {
   const out = Buffer.alloc(8);
-  out[0] = type; out[1] = 1;
+  out[0] = type; out[1] = version;
   out.writeUInt16LE(id, 2); out.writeUInt32LE(counter, 4);
   return out;
 }
@@ -36,8 +36,8 @@ function nonce(counter) {
   return out;
 }
 
-export function seal(key, type, id, counter, body) {
-  const h = header(type, id, counter);
+export function seal(key, type, id, counter, body, version = 1) {
+  const h = header(type, id, counter, version);
   const cipher = crypto.createCipheriv('chacha20-poly1305', key, nonce(counter), { authTagLength: 16 });
   cipher.setAAD(h, { plaintextLength: body.length });
   const encrypted = Buffer.concat([cipher.update(body), cipher.final()]);
@@ -45,7 +45,7 @@ export function seal(key, type, id, counter, body) {
 }
 
 export function open(key, packet) {
-  if (packet.length < 24 || packet[1] !== 1) throw new Error('Invalid frame');
+  if (packet.length < 24 || (packet[1] !== 1 && packet[1] !== 2)) throw new Error('Invalid frame');
   const counter = packet.readUInt32LE(4);
   if (!counter) throw new Error('Invalid counter');
   const body = packet.subarray(8, -16);
