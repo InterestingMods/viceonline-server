@@ -142,17 +142,21 @@ function remember(client, type, req, room) {
 }
 function createOrJoin(client, type, body) {
   const expected = type === 0x14 ? 88 : 92;
-  if (body.length !== expected) return;
+  if (body.length < expected) return;
+  log(`createOrJoin: type=0x${type.toString(16)} bodyLen=${body.length} clientVer=${client.version}`);
   const req = body.readUInt16LE(0), retry = client.requests.get(`${type}:${req}`);
   if (retry !== undefined && client.room?.id === retry) { sendSuccess(client, req, client.room); broadcastRoster(client.room); return; }
   if (client.room) { replyError(client, req, 8); return; }
   const join = type === 0x15, layout = body.readUInt32LE(join ? 8 : 4), start = join ? 12 : 8;
   const password = body.subarray(start + 32, start + 48);
   const m = member(client, body, start);
+  log(`createOrJoin: join=${join} layout=${layout} start=${start} pwEmpty=${!password.some(Boolean)} peerKeyEmpty=${!m.peerKey.some(Boolean)}`);
   if (!password.some(Boolean) || !m.peerKey.some(Boolean)) { replyError(client, req, 13); return; }
   let room;
   if (join) {
-    room = rooms.get(body.readUInt32LE(4));
+    const sid = body.readUInt32LE(4);
+    room = rooms.get(sid);
+    log(`createOrJoin: join sessionId=${sid} roomFound=${!!room} roomsActive=${rooms.size}`);
     if (!room || !sameSecret(passwordDigest(password), room.password)) { replyError(client, req, 4); return; }
     if (room.layout !== layout || room.protocolVersion !== client.version) { replyError(client, req, 6); return; }
     if (room.members.size >= room.maxPlayers) { replyError(client, req, 3); return; }
