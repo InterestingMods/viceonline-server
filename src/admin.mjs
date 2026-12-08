@@ -7,6 +7,10 @@ export function startAdmin(state) {
   const adminPassword = process.env.VICE_ADMIN_PASSWORD || '';
   if (!adminPassword) { console.error('VICE_ADMIN_PASSWORD not set; dashboard disabled.'); return null; }
 
+  let discordWebhookUrl = process.env.VICE_DISCORD_WEBHOOK || '';
+  let discordAlertThreshold = Number(process.env.VICE_DISCORD_ALERT_THRESHOLD || 2);
+  let discordAlerted = false;
+
   const sessions = new Map();
   const SESSION_TTL = 4 * 3600_000;
 
@@ -184,6 +188,35 @@ export function startAdmin(state) {
       return;
     }
 
+    if (path === '/api/discord-config' && req.method === 'POST') {
+      try {
+        const { webhookUrl, alertThreshold } = JSON.parse((await readBody(req)).toString());
+        if (typeof webhookUrl === 'string') {
+          if (webhookUrl === '') {
+            discordWebhookUrl = '';
+          } else if (/^https:\/\/discord\.com\/api\/webhooks\/\d+\/[\w-]+$/.test(webhookUrl)) {
+            discordWebhookUrl = webhookUrl;
+          } else {
+            json(res, 400, { error: 'Invalid Discord webhook URL' }); return;
+          }
+        }
+        if (alertThreshold !== undefined) {
+          const t = Number(alertThreshold);
+          if (!Number.isInteger(t) || t < 0 || t > 10000) { json(res, 400, { error: 'Invalid threshold (0-10000)' }); return; }
+          discordAlertThreshold = t;
+          discordAlerted = false;
+        }
+        console.log(new Date().toISOString(), `Admin updated Discord config: webhook=${discordWebhookUrl ? 'set' : 'clear'}, threshold=${discordAlertThreshold}`);
+        json(res, 200, { ok: true, webhookSet: !!discordWebhookUrl, threshold: discordAlertThreshold });
+      } catch { json(res, 400, { error: 'Bad request' }); }
+      return;
+    }
+
+    if (path === '/api/discord-config' && req.method === 'GET') {
+      json(res, 200, { webhookSet: !!discordWebhookUrl, webhookUrl: discordWebhookUrl, threshold: discordAlertThreshold });
+      return;
+    }
+
     json(res, 404, { error: 'Not found' });
   });
 
@@ -192,6 +225,44 @@ export function startAdmin(state) {
   server.listen(adminPort, adminBind, () => {
     console.log(new Date().toISOString(), `Admin dashboard listening on ${adminBind}:${adminPort}`);
   });
+
+  function sendDiscordAlert(sessionCount) {
+    if (!discordWebhookUrl) return;
+    const embed = {
+      title: 'ViceOnline Alert',
+      description: `**${sessionCount} sessions** are running simultaneously (threshold: ${discordAlertThreshold})`,
+      color: 0xef4444,
+      fields: [
+        { name: 'Active Sessions', value: String(sessionCount), inline: true },
+        { name: 'Threshold', value: String(discordAlertThreshold), inline: true },
+        { name: 'Connected Clients', value: String(clients.size), inline: true },
+      ],
+      timestamp: new Date().toISOString(),
+    };
+    const sessionList = [...rooms.values()].map(r => {
+      const players = [...r.members.values()].map(m => m.nick.toString('ascii').replace(/\0.*/, '')).join(', ');
+      return `Session ${r.id}: ${r.members.size}/${r.maxPlayers} (${players || 'empty'})`;
+    }).join('\n');
+    if (sessionList) embed.fields.push({ name: 'Sessions', value: sessionList.slice(0, 1024), inline: false });
+    fetch(discordWebhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ embeds: [embed] }),
+    }).catch(e => console.error('Discord webhook error:', e.message));
+  }
+
+  const discordCheck = setInterval(() => {
+    const count = rooms.size;
+    if (count > discordAlertThreshold && !discordAlerted) {
+      discordAlerted = true;
+      sendDiscordAlert(count);
+      console.log(new Date().toISOString(), `Discord alert sent: ${count} sessions exceed threshold ${discordAlertThreshold}`);
+    } else if (count <= discordAlertThreshold) {
+      discordAlerted = false;
+    }
+  }, 5000);
+  discordCheck.unref();
+
   return server;
 }
 
@@ -255,6 +326,9 @@ tr:hover td{background:#1e293b44}
 <div class="config-row"><label>Max sessions</label><input type="number" id="cfg-maxsessions" min="0" max="10000"><button class="btn btn-blue btn-sm" onclick="saveConfig()">Save</button><span class="meta" id="cfg-status"></span></div>
 <div class="config-row"><label>Server port</label><span id="cfg-port" class="meta"></span></div>
 <div class="config-row"><label>Public key</label><span id="cfg-key" class="meta" style="word-break:break-all"></span></div></div>
+<div class="section"><div class="section-head"><h2>Discord Alerts</h2></div>
+<div class="config-row"><label>Webhook URL</label><input type="text" id="cfg-webhook" placeholder="https://discord.com/api/webhooks/..." style="width:100%;max-width:500px;text-align:left;font-size:.75rem"><button class="btn btn-blue btn-sm" onclick="saveDiscord()">Save</button><span class="meta" id="discord-status"></span></div>
+<div class="config-row"><label>Alert threshold</label><input type="number" id="cfg-threshold" min="0" max="10000" style="width:80px"><span class="meta">Alert when sessions exceed this number</span></div></div>
 <div class="section"><div class="section-head"><h2>Active Sessions <span id="session-count" class="badge badge-blue"></span></h2>
 <button class="btn btn-ghost btn-sm" onclick="load()">Refresh</button></div>
 <div id="sessions"></div></div>
@@ -322,6 +396,16 @@ async function saveConfig(){
   await api('/api/config',{maxSessions:Number(v)});
   $('#cfg-status').textContent='Saved';setTimeout(()=>$('#cfg-status').textContent='',2000);load();
 }
+async function loadDiscord(){
+  try{const d=await api('/api/discord-config');
+  $('#cfg-webhook').value=d.webhookUrl||'';$('#cfg-threshold').value=d.threshold;
+  }catch{}}
+async function saveDiscord(){
+  const url=$('#cfg-webhook').value.trim(),threshold=Number($('#cfg-threshold').value);
+  const r=await api('/api/discord-config',{webhookUrl:url,alertThreshold:threshold});
+  if(r.error){$('#discord-status').textContent=r.error;$('#discord-status').style.color='#ef4444';}
+  else{$('#discord-status').textContent='Saved';$('#discord-status').style.color='';setTimeout(()=>{$('#discord-status').textContent='';},2000);}
+}
 function showBanModal(ip){
   $('#modal-root').innerHTML='<div class="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal">'+
     '<h3>Ban IP Address</h3><label>IP Address</label><input id="ban-ip" value="'+(ip||'')+'" placeholder="1.2.3.4">'+
@@ -336,5 +420,5 @@ async function doBan(){
   await api('/api/ban',{ip,minutes:min});toast('Banned '+ip+' for '+min+'m');closeModal();load();
 }
 async function logout(){await api('/logout');location.reload()}
-load();timer=setInterval(load,3000);
+load();loadDiscord();timer=setInterval(load,3000);
 </script></body></html>`;
