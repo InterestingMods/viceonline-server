@@ -188,8 +188,9 @@ export function startAdmin(state) {
   });
 
   server.on('error', e => console.error('Admin server error:', e.message));
-  server.listen(adminPort, '0.0.0.0', () => {
-    console.log(new Date().toISOString(), `Admin dashboard listening on 0.0.0.0:${adminPort}`);
+  const adminBind = process.env.VICE_ADMIN_BIND || '127.0.0.1';
+  server.listen(adminPort, adminBind, () => {
+    console.log(new Date().toISOString(), `Admin dashboard listening on ${adminBind}:${adminPort}`);
   });
   return server;
 }
