@@ -22,8 +22,8 @@ const ELF_PROFILES = {
     hostnameSlotSize: 20,
     fallbackIpSlotSize: 14,
   },
-  '6efec7008197d4effe785f687280487645bb2eaadbf94d7ca20fe682e53a996a': {
-    name: 'LeonidaLoader_r48_ViceOnline15p_TEST_v2',
+  '3789e47b31a9f9349306c115192592619b84d43a6449f858df667fd700d74290': {
+    name: 'LeonidaLoader_r48_ViceOnline15p_TEST_v3',
     olSrvPkOffset: 0x4e8060,
     hostnameOffset: 0x4a40ca,
     fallbackIpOffset: 0x4a6641,
