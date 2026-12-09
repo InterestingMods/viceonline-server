@@ -5,31 +5,55 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import dns from 'node:dns';
 
-const EXPECTED_HASH = 'c4024da2a8e6e1958fb61c83de31e1427ddce7d9740f81f20db515cd6a8dccf0';
+const ELF_PROFILES = {
+  'c4024da2a8e6e1958fb61c83de31e1427ddce7d9740f81f20db515cd6a8dccf0': {
+    name: 'LeonidaLoader_v0.6',
+    olSrvPkOffset: 0x4e7e40,
+    hostnameOffset: 0x4a3e51,
+    fallbackIpOffset: 0x4a6385,
+    hostnameSlotSize: 20,
+    fallbackIpSlotSize: 14,
+  },
+  '7ed2ffac44e4620cd51a903d36a184e52c32e8abe39bb8b970dcad492bb1a097': {
+    name: 'LeonidaLoader_r48_ViceOnline8_TEST',
+    olSrvPkOffset: 0x4e8060,
+    hostnameOffset: 0x4a40ca,
+    fallbackIpOffset: 0x4a6641,
+    hostnameSlotSize: 20,
+    fallbackIpSlotSize: 14,
+  },
+  '26f8f0c615f56552df84c4e5f2a1eaf2946dfc9bfe7356a445c1a329da2f41ef': {
+    name: 'LeonidaLoader_r48_ViceOnline15p_TEST',
+    olSrvPkOffset: 0x4e8060,
+    hostnameOffset: 0x4a40ca,
+    fallbackIpOffset: 0x4a6641,
+    hostnameSlotSize: 20,
+    fallbackIpSlotSize: 14,
+  },
+};
 
-// File-backed offsets (verified for ELF with SHA-256 c4024da2...)
-const OL_SRV_PK_OFFSET = 0x4e7e40;  // 32-byte compiled default server public key
-const HOSTNAME_OFFSET = 0x4a3e51;   // hostname string (20-byte slot including NUL)
-const FALLBACK_IP_OFFSET = 0x4a6385; // fallback IP string (14-byte slot including NUL)
-
-const HOSTNAME_SLOT_SIZE = 20;
-const FALLBACK_IP_SLOT_SIZE = 14;
+let profile = null;
 
 function usage() {
   console.error('Usage: node configure_elf.mjs <input.elf> <server-public.json> <hostname> <output.elf>');
   console.error('');
   console.error('Arguments:');
-  console.error('  input.elf           Path to original LeonidaLoader_v0.6.elf');
+  console.error('  input.elf           Path to a supported LeonidaLoader ELF');
   console.error('  server-public.json  Path to server-public.json from Docker container');
   console.error('  hostname            Server hostname or IP address (max 63 chars)');
   console.error('  output.elf          Path for configured output ELF (must not exist)');
   console.error('');
+  console.error('Supported ELF variants:');
+  for (const p of Object.values(ELF_PROFILES)) {
+    console.error(`  - ${p.name}`);
+  }
+  console.error('');
   console.error('Example:');
   console.error('  node configure_elf.mjs \\');
-  console.error('    ../../LeonidaLoader_v0.6.elf \\');
+  console.error('    ../../LeonidaLoader_r48_ViceOnline15p_TEST.elf \\');
   console.error('    /tmp/server-public.json \\');
-  console.error('    192.168.1.100 \\');
-  console.error('    ./LeonidaLoader_v0.6_custom.elf');
+  console.error('    vice.crcmz.me \\');
+  console.error('    ./LeonidaLoader_r48_soup.elf');
   process.exit(2);
 }
 
@@ -40,10 +64,12 @@ function error(msg) {
 
 function verifyElfHash(buffer) {
   const hash = crypto.createHash('sha256').update(buffer).digest('hex');
-  if (hash !== EXPECTED_HASH) {
-    error(`ELF hash mismatch.\n  Expected: ${EXPECTED_HASH}\n  Got:      ${hash}`);
+  profile = ELF_PROFILES[hash];
+  if (!profile) {
+    const supported = Object.keys(ELF_PROFILES).join(', ');
+    error(`Unknown ELF (SHA-256: ${hash}).\n  Supported hashes: ${supported}`);
   }
-  console.log('✓ ELF hash verified');
+  console.log(`✓ ELF identified: ${profile.name}`);
 }
 
 function verifyPublicKey(pubKeyHex) {
@@ -93,9 +119,9 @@ function resolveHostname(hostname) {
 }
 
 function verifyOriginalValues(buffer) {
-  const originalKey = buffer.subarray(OL_SRV_PK_OFFSET, OL_SRV_PK_OFFSET + 32);
-  const hostnameSlot = buffer.subarray(HOSTNAME_OFFSET, HOSTNAME_OFFSET + HOSTNAME_SLOT_SIZE);
-  const fallbackIpSlot = buffer.subarray(FALLBACK_IP_OFFSET, FALLBACK_IP_OFFSET + FALLBACK_IP_SLOT_SIZE);
+  const originalKey = buffer.subarray(profile.olSrvPkOffset, profile.olSrvPkOffset + 32);
+  const hostnameSlot = buffer.subarray(profile.hostnameOffset, profile.hostnameOffset + profile.hostnameSlotSize);
+  const fallbackIpSlot = buffer.subarray(profile.fallbackIpOffset, profile.fallbackIpOffset + profile.fallbackIpSlotSize);
 
   const hostname = hostnameSlot.toString('ascii').split('\0')[0];
   const fallbackIp = fallbackIpSlot.toString('ascii').split('\0')[0];
@@ -108,32 +134,32 @@ function verifyOriginalValues(buffer) {
 }
 
 function patchPublicKey(buffer, pubKeyBytes) {
-  buffer.set(pubKeyBytes, OL_SRV_PK_OFFSET);
-  console.log(`✓ Patched public key at offset 0x${OL_SRV_PK_OFFSET.toString(16)}`);
+  buffer.set(pubKeyBytes, profile.olSrvPkOffset);
+  console.log(`✓ Patched public key at offset 0x${profile.olSrvPkOffset.toString(16)}`);
 }
 
 function patchHostname(buffer, ipString) {
-  if (ipString.length > HOSTNAME_SLOT_SIZE - 1) {
-    error(`IP address too long for hostname slot (${ipString.length} chars, max ${HOSTNAME_SLOT_SIZE - 1}): ${ipString}`);
+  if (ipString.length > profile.hostnameSlotSize - 1) {
+    error(`IP address too long for hostname slot (${ipString.length} chars, max ${profile.hostnameSlotSize - 1}): ${ipString}`);
   }
 
-  const hostnameBuf = Buffer.alloc(HOSTNAME_SLOT_SIZE, 0);
+  const hostnameBuf = Buffer.alloc(profile.hostnameSlotSize, 0);
   Buffer.from(ipString, 'ascii').copy(hostnameBuf, 0);
 
-  buffer.set(hostnameBuf, HOSTNAME_OFFSET);
-  console.log(`✓ Patched hostname slot at offset 0x${HOSTNAME_OFFSET.toString(16)}: ${ipString}`);
+  buffer.set(hostnameBuf, profile.hostnameOffset);
+  console.log(`✓ Patched hostname slot at offset 0x${profile.hostnameOffset.toString(16)}: ${ipString}`);
 }
 
 function patchFallbackIp(buffer, ipString) {
-  if (ipString.length > FALLBACK_IP_SLOT_SIZE - 1) {
-    error(`IP address too long for fallback slot (${ipString.length} chars, max ${FALLBACK_IP_SLOT_SIZE - 1}): ${ipString}`);
+  if (ipString.length > profile.fallbackIpSlotSize - 1) {
+    error(`IP address too long for fallback slot (${ipString.length} chars, max ${profile.fallbackIpSlotSize - 1}): ${ipString}`);
   }
 
-  const ipBuf = Buffer.alloc(FALLBACK_IP_SLOT_SIZE, 0);
+  const ipBuf = Buffer.alloc(profile.fallbackIpSlotSize, 0);
   Buffer.from(ipString, 'ascii').copy(ipBuf, 0);
 
-  buffer.set(ipBuf, FALLBACK_IP_OFFSET);
-  console.log(`✓ Patched fallback IP slot at offset 0x${FALLBACK_IP_OFFSET.toString(16)}: ${ipString}`);
+  buffer.set(ipBuf, profile.fallbackIpOffset);
+  console.log(`✓ Patched fallback IP slot at offset 0x${profile.fallbackIpOffset.toString(16)}: ${ipString}`);
 }
 
 function verifyNoOtherChanges(original, patched) {

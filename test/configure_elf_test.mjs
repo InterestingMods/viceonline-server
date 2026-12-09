@@ -127,7 +127,7 @@ function testInvalidElfHash() {
       errorMessage = e.stderr || e.message;
     }
 
-    if (!errorMessage.includes('hash mismatch')) {
+    if (!errorMessage.includes('Unknown ELF') && !errorMessage.includes('hash mismatch')) {
       throw new Error('Should reject ELF with wrong hash');
     }
 

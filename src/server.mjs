@@ -132,13 +132,14 @@ function rosterBody(room) {
   body.writeUInt16LE(room.host, 6); body.writeUInt16LE(room.epoch, 8); body[10] = members.length;
   for (let i = 0; i < members.length; i++) {
     const m = members[i], off = 16 + i * 76;
-    body.writeUInt16LE(m.id, off); body[off + 4] = 1; // relay available
+    body.writeUInt16LE(m.id, off); body[off + 4] = 1;
     body.writeUInt16LE(m.client.info.port, off + 6); ipv4(m.client.info.address).copy(body, off + 8);
     m.localAddress.copy(body, off + 12); body.writeUInt16LE(m.localPort, off + 16);
     m.nick.copy(body, off + 20); m.peerKey.copy(body, off + 44);
   }
   return body;
 }
+
 function broadcastRoster(room) {
   const body = rosterBody(room);
   for (const m of room.members.values()) send(m.client, 0x19, body);
@@ -168,7 +169,7 @@ function createOrJoin(client, type, body) {
     bumpVersion(room);
   } else {
     if (maxSessions > 0 && rooms.size >= maxSessions) { replyError(client, req, 14); return; }
-    room = { id: roomId(), host: client.id, epoch: 1, version: 1, protocolVersion: client.version, maxPlayers: client.version === 2 ? 32 : 2, layout, password: passwordDigest(password), members: new Map() };
+    room = { id: roomId(), host: client.id, epoch: 1, version: 1, protocolVersion: client.version, maxPlayers: client.version === 2 ? 15 : 2, layout, password: passwordDigest(password), members: new Map() };
     rooms.set(room.id, room);
   }
   room.members.set(client.id, m); client.room = room; remember(client, type, req, room);
