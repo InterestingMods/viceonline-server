@@ -168,7 +168,7 @@ function createOrJoin(client, type, body) {
     bumpVersion(room);
   } else {
     if (maxSessions > 0 && rooms.size >= maxSessions) { replyError(client, req, 14); return; }
-    room = { id: roomId(), host: client.id, epoch: 1, version: 1, protocolVersion: client.version, maxPlayers: client.version === 2 ? 8 : 2, layout, password: passwordDigest(password), members: new Map() };
+    room = { id: roomId(), host: client.id, epoch: 1, version: 1, protocolVersion: client.version, maxPlayers: client.version === 2 ? 32 : 2, layout, password: passwordDigest(password), members: new Map() };
     rooms.set(room.id, room);
   }
   room.members.set(client.id, m); client.room = room; remember(client, type, req, room);
